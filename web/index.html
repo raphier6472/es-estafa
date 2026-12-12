@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>¿Es estafa? Revisa un mensaje sospechoso</title>
+<meta name="description" content="Pega un mensaje o sube una captura y te decimos, en palabras sencillas, si tiene señales de estafa.">
+<style>
+  :root {
+    --ink: #1a1a1a; --muted: #4a4a4a; --bg: #faf8f4; --card: #fff; --line: #d9d4ca;
+    --brand: #1d4e89; --brand-ink: #fff;
+    --alto: #a4161a; --alto-bg: #fde8e8; --medio: #8a5a00; --medio-bg: #fff4d6;
+    --bajo: #1f6b3a; --bajo-bg: #e6f4ea; --desc: #4a4a4a; --desc-bg: #eeeeee;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 20px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 24px 18px 64px; }
+  h1 { font-size: 2.1rem; line-height: 1.15; margin: 8px 0 4px; color: var(--brand); }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+  label, .label { display: block; font-weight: 700; margin: 20px 0 8px; }
+  textarea { width: 100%; min-height: 170px; padding: 14px; font: inherit; border: 2px solid var(--line);
+             border-radius: 12px; background: var(--card); resize: vertical; }
+  textarea:focus, input:focus-visible, button:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+  .hint { color: var(--muted); font-size: .9rem; margin-top: 6px; }
+  .or { text-align: center; color: var(--muted); margin: 18px 0 0; font-weight: 600; }
+  .file { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .pick { display: inline-block; margin: 0; padding: 12px 22px; min-height: 52px; border: 2px solid var(--brand); border-radius: 12px; color: var(--brand); background: var(--card); cursor: pointer; }
+  #imagen:focus-visible + .pick { outline: 3px solid var(--brand); outline-offset: 2px; }
+  #preview img { max-width: 100%; max-height: 240px; margin-top: 12px; border-radius: 10px; border: 1px solid var(--line); }
+  .actions { display: flex; gap: 12px; margin-top: 24px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 700; border-radius: 12px; padding: 14px 26px; min-height: 56px; cursor: pointer; border: 2px solid var(--brand); }
+  #check { background: var(--brand); color: var(--brand-ink); flex: 1 1 220px; }
+  #check[disabled] { opacity: .65; cursor: progress; }
+  #clear { background: transparent; color: var(--brand); }
+  .error { color: var(--alto); font-weight: 600; margin-top: 14px; }
+  #result { margin-top: 32px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 16px; padding: 20px; }
+  .badge { border-radius: 12px; padding: 16px 18px; font-size: 1.3rem; font-weight: 800; line-height: 1.3; }
+  .alto { background: var(--alto-bg); color: var(--alto); border: 2px solid var(--alto); }
+  .medio { background: var(--medio-bg); color: var(--medio); border: 2px solid var(--medio); }
+  .bajo { background: var(--bajo-bg); color: var(--bajo); border: 2px solid var(--bajo); }
+  .desconocido { background: var(--desc-bg); color: var(--desc); border: 2px solid var(--desc); }
+  h2 { font-size: 1.2rem; margin: 22px 0 8px; }
+  .type { font-size: 1.15rem; margin: 14px 0 0; }
+  ul { padding-left: 1.2em; margin: 0; }
+  li { margin: 0 0 12px; }
+  q { font-style: italic; quotes: "«" "»"; }
+  .why { display: block; color: var(--muted); }
+  .step { background: #eef3fb; border-left: 6px solid var(--brand); border-radius: 8px; padding: 14px 16px; font-weight: 700; }
+  .url { font-family: ui-monospace, monospace; font-size: .9rem; word-break: break-all; }
+  .note { color: var(--muted); font-size: .9rem; margin-top: 18px; }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 40px; border-top: 1px solid var(--line); padding-top: 16px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>¿Es estafa?</h1>
+  <p class="lead">Pega el mensaje que te llegó o sube una captura de pantalla. En segundos te decimos si tiene señales de estafa y qué hacer.</p>
+
+  <form id="form" novalidate>
+    <label for="texto">Mensaje que recibiste</label>
+    <textarea id="texto" maxlength="2000" placeholder="Ejemplo: Su cuenta fue bloqueada. Ingrese aquí para verificar sus datos…" aria-describedby="count"></textarea>
+    <div class="hint" id="count">0 de 2000 letras</div>
+
+    <p class="or">o</p>
+    <p class="label">Captura de pantalla (WhatsApp, SMS o correo)</p>
+    <div class="file"><input id="imagen" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp"><label for="imagen" class="pick" role="button">Elegir captura</label><span id="file-name" class="hint">Ninguna elegida</span></div>
+    <div id="preview"></div>
+
+    <div class="actions">
+      <button id="check" type="submit">Revisar mensaje</button>
+      <button id="clear" type="button">Borrar</button>
+    </div>
+    <p class="error" id="error" role="alert" hidden></p>
+  </form>
+
+  <section id="result" aria-live="polite" hidden>
+    <div class="card">
+      <div class="badge" id="r-title"></div>
+      <p class="type" id="r-type"></p>
+      <div id="r-signals-wrap"><h2>Señales de alerta</h2><ul id="r-signals"></ul></div>
+      <div id="r-links-wrap"><h2>Enlaces del mensaje (no los abras)</h2><ul id="r-links"></ul></div>
+      <h2>Qué hacer ahora</h2>
+      <p class="step" id="r-step"></p>
+      <p id="r-summary"></p>
+    </div>
+  </section>
+
+  <footer>
+    Nunca guardamos tu mensaje: solo una huella anónima para responder más rápido. Nunca abrimos los enlaces.
+    Esta revisión es una ayuda, no una garantía: ante la duda, llama a la entidad a su número oficial.
+  </footer>
+</main>
+
+<script>
+(() => {
+  const MAX_TEXT = 2000, MAX_IMAGE = 2 * 1024 * 1024, MAX_SIDE = 1600;
+  const $ = (id) => document.getElementById(id);
+  const form = $("form"), texto = $("texto"), imagen = $("imagen"), preview = $("preview");
+  const errorEl = $("error"), check = $("check"), result = $("result");
+  let image = null; // {b64, formato}
+
+  texto.addEventListener("input", () => { $("count").textContent = `${texto.value.length} de ${MAX_TEXT} letras`; });
+
+  // Phone screenshots are often several MB: shrink to JPEG in the browser before sending.
+  function shrink(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        c.toBlob((b) => b ? resolve(b) : reject(new Error("canvas")), "image/jpeg", 0.85);
+      };
+      img.onerror = () => reject(new Error("decode"));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  const toB64 = (blob) => new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1]);
+    r.readAsDataURL(blob);
+  });
+
+  imagen.addEventListener("change", async () => {
+    showError(""); image = null; preview.replaceChildren();
+    const file = imagen.files[0];
+    $("file-name").textContent = file ? file.name : "Ninguna elegida";
+    if (!file) return;
+    try {
+      const blob = await shrink(file);
+      if (blob.size > MAX_IMAGE) return showError("La imagen es demasiado grande. Prueba con una captura más pequeña.");
+      image = { b64: await toB64(blob), formato: "jpeg" };
+      const img = new Image(); img.alt = "Vista previa de la captura"; img.src = URL.createObjectURL(blob); preview.replaceChildren(img);
+    } catch { showError("No pudimos leer esa imagen. Usa una captura PNG o JPG."); }
+  });
+
+  $("clear").addEventListener("click", () => {
+    form.reset(); image = null; preview.replaceChildren(); $("file-name").textContent = "Ninguna elegida"; result.hidden = true; showError("");
+    $("count").textContent = `0 de ${MAX_TEXT} letras`; texto.focus();
+  });
+
+  function showError(msg) { errorEl.textContent = msg; errorEl.hidden = !msg; }
+
+  function fillList(id, items, render) {
+    const ul = $(id); ul.replaceChildren();
+    items.forEach((it) => { const li = document.createElement("li"); render(li, it); ul.appendChild(li); });
+    $(id + "-wrap").hidden = items.length === 0;
+  }
+
+  function render(r) {
+    const title = $("r-title");
+    title.className = "badge " + r.riesgo; title.textContent = r.titulo;
+    $("r-type").textContent = r.riesgo === "desconocido" ? "" : `Tipo: ${r.tipo_texto}`;
+    fillList("r-signals", r.senales || [], (li, s) => {
+      const q = document.createElement("q"); q.textContent = s.cita;
+      const why = document.createElement("span"); why.className = "why"; why.textContent = s.explicacion;
+      li.append(q, why);
+    });
+    fillList("r-links", r.enlaces || [], (li, l) => {
+      const u = document.createElement("div"); u.className = "url"; u.textContent = l.url;
+      li.appendChild(u);
+      (l.alertas || []).forEach((a) => { const s = document.createElement("span"); s.className = "why"; s.textContent = a; li.appendChild(s); });
+    });
+    $("r-step").textContent = r.paso_seguro;
+    $("r-summary").textContent = r.resumen;
+    result.hidden = false;
+    title.setAttribute("tabindex", "-1"); title.focus({ preventScroll: true });
+    result.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault(); showError("");
+    const t = texto.value.trim();
+    if (!t && !image) return showError("Pega el mensaje o sube una captura.");
+    if (t.length > MAX_TEXT) return showError(`El texto puede tener hasta ${MAX_TEXT} letras.`);
+    const body = { texto: t };
+    if (image) { body.imagen = image.b64; body.formato = image.formato; }
+    check.disabled = true; check.textContent = "Revisando…";
+    try {
+      const res = await fetch("/analyze", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || (res.status === 429 ? "Hay muchas consultas ahora. Espera un momento y vuelve a intentar." : "No pudimos revisar el mensaje."));
+      render(data);
+    } catch (err) {
+      showError(err.message.startsWith("Failed") ? "No hay conexión. Revisa tu internet e inténtalo de nuevo." : err.message);
+    } finally { check.disabled = false; check.textContent = "Revisar mensaje"; }
+  });
+})();
+</script>
+</body>
+</html>
