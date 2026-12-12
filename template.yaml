@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Es estafa - scam checker for older adults (web + Telegram), us-east-1
+Description: Es estafa - scam checker for older adults (web + Telegram), us-east-2
 
-# Skeleton (Friday). Saturday adds Bedrock, Guardrail, Powertools, DynamoDB;
-# Sunday adds Telegram, SQS, Polly, alarms and the dashboard.
+# Saturday: analyzer with Bedrock, Guardrail, Powertools and the DynamoDB cache.
+# Next: web page (S3 + CloudFront); Sunday adds Telegram, SQS, Polly, alarms and the dashboard.
 
 Globals:
   Function:
@@ -25,6 +25,41 @@ Resources:
         AllowHeaders: [content-type]
         AllowOrigins: ["*"] # shortcut: open until the CloudFront domain exists on Saturday, then pin it
 
+  # Masks personal numbers and blocks prompt attacks in the forwarded message (guardContent only).
+  ScamGuardrail:
+    Type: AWS::Bedrock::Guardrail
+    Properties:
+      Name: es-estafa-guardrail
+      BlockedInputMessaging: BLOQUEADO_ENTRADA
+      BlockedOutputsMessaging: BLOQUEADO_SALIDA
+      ContentPolicyConfig:
+        FiltersConfig:
+          - Type: PROMPT_ATTACK
+            InputStrength: HIGH
+            OutputStrength: NONE
+      SensitiveInformationPolicyConfig:
+        PiiEntitiesConfig:
+          - Type: PHONE
+            Action: ANONYMIZE
+          - Type: CREDIT_DEBIT_CARD_NUMBER
+            Action: ANONYMIZE
+        RegexesConfig:
+          - Name: cedula-ec
+            Description: Ecuadorian national ID, 10 digits starting with a province code
+            Pattern: '\b(0[1-9]|1[0-9]|2[0-4]|30)\d{8}\b'
+            Action: ANONYMIZE
+
+  # Hash, scam type, risk and date only; weekly counters live in the same table.
+  VerdictsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: es-estafa-verdicts
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+      AttributeDefinitions: [{ AttributeName: h, AttributeType: S }]
+      KeySchema: [{ AttributeName: h, KeyType: HASH }]
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
   AnalyzerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -40,6 +75,29 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AnalyzerLogGroup
         LogFormat: JSON
+      Environment:
+        Variables:
+          MODEL_IDS: amazon.nova-lite-v1:0,us.amazon.nova-lite-v1:0
+          GUARDRAIL_ID: !GetAtt ScamGuardrail.GuardrailId
+          # shortcut: DRAFT always tracks the latest Guardrail edits; publish a numbered version before freeze.
+          GUARDRAIL_VERSION: DRAFT
+          TABLE_NAME: !Ref VerdictsTable
+          POWERTOOLS_SERVICE_NAME: analyzer
+          POWERTOOLS_METRICS_NAMESPACE: EsEstafa
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/amazon.nova-lite-v1:0
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-lite-v1:0
+            - Effect: Allow
+              Action: bedrock:ApplyGuardrail
+              Resource: !GetAtt ScamGuardrail.GuardrailArn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt VerdictsTable.Arn
       # ReservedConcurrentExecutions: 5 is deferred: new accounts often have a
       # 10-concurrency quota, and Lambda keeps 100 unreserved, so it would fail.
       Events:

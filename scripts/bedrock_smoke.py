@@ -1,6 +1,7 @@
-"""Friday check: can this account call Nova Lite in us-east-1 with text and with an image?
+"""Friday check: can this account call Nova Lite in us-east-2 with text and with an image?
 
-Run: uv run --with boto3 scripts/bedrock_smoke.py
+Run: uv run --with boto3 scripts/bedrock_smoke.py [image.png]
+In CloudShell: upload this file and the PNG, then: python3 bedrock_smoke.py sms_banco_ficticio.png
 Prints the model ID that answered, token usage and latency. Exit code 1 if nothing answered.
 """
 import sys
@@ -10,10 +11,10 @@ from pathlib import Path
 import boto3
 from botocore.exceptions import ClientError
 
-REGION = "us-east-1"
+REGION = "us-east-2"  # the project's only allowed Region (new AWS experience)
 # Base model first; the US inference profile is the fallback if on-demand is refused.
 MODEL_IDS = ["amazon.nova-lite-v1:0", "us.amazon.nova-lite-v1:0"]
-IMAGE = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "sms_banco_ficticio.png"
+IMAGE = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "sms_banco_ficticio.png"
 TEXT_SAMPLE = (
     "Hola mamá, se me dañó el celular, este es mi número nuevo. "
     "Necesito que me transfieras 300 dólares hoy, es urgente, luego te explico."

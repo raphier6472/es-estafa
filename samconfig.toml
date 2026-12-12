@@ -2,7 +2,7 @@ version = 0.1
 
 [default.global.parameters]
 stack_name = "es-estafa"
-region = "us-east-1"
+region = "us-east-2"
 
 [default.build.parameters]
 cached = true
