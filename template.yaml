@@ -106,6 +106,118 @@ Resources:
             Path: /analyze
             Method: POST
 
+  # Telegram: webhook (secret check, enqueue) -> FIFO queue (dedup by update_id) -> worker (analyze, reply).
+  TelegramDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: es-estafa-telegram-dlq.fifo
+      FifoQueue: true
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  TelegramQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: es-estafa-telegram.fifo
+      FifoQueue: true
+      VisibilityTimeout: 360 # 6x the worker timeout
+      MessageRetentionPeriod: 3600 # an answer older than an hour is no longer useful
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt TelegramDLQ.Arn
+        maxReceiveCount: 3
+
+  TelegramWebhookLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/es-estafa-telegram-webhook
+      RetentionInDays: 14
+
+  TelegramWebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: es-estafa-telegram-webhook
+      CodeUri: src/analyzer/
+      Handler: telegram_webhook.handler
+      MemorySize: 256
+      Timeout: 10
+      LoggingConfig:
+        LogGroup: !Ref TelegramWebhookLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref TelegramQueue
+          WEBHOOK_SECRET_PARAM: /es-estafa/telegram/webhook-secret
+          BOT_TOKEN_PARAM: /es-estafa/telegram/bot-token
+          POWERTOOLS_SERVICE_NAME: telegram-webhook
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/es-estafa/telegram/webhook-secret
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt TelegramQueue.Arn
+      Events:
+        Webhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /telegram
+            Method: POST
+
+  TelegramWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/es-estafa-telegram-worker
+      RetentionInDays: 14
+
+  TelegramWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: es-estafa-telegram-worker
+      CodeUri: src/analyzer/
+      Handler: telegram_worker.handler
+      Timeout: 60
+      LoggingConfig:
+        LogGroup: !Ref TelegramWorkerLogGroup
+        LogFormat: JSON
+      Environment:
+        Variables:
+          MODEL_IDS: amazon.nova-lite-v1:0,us.amazon.nova-lite-v1:0
+          GUARDRAIL_ID: !GetAtt ScamGuardrail.GuardrailId
+          GUARDRAIL_VERSION: DRAFT
+          TABLE_NAME: !Ref VerdictsTable
+          BOT_TOKEN_PARAM: /es-estafa/telegram/bot-token
+          POWERTOOLS_SERVICE_NAME: telegram-worker
+          POWERTOOLS_METRICS_NAMESPACE: EsEstafa
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/es-estafa/telegram/bot-token
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/amazon.nova-lite-v1:0
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-lite-v1:0
+            - Effect: Allow
+              Action: bedrock:ApplyGuardrail
+              Resource: !GetAtt ScamGuardrail.GuardrailArn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt VerdictsTable.Arn
+      Events:
+        Updates:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt TelegramQueue.Arn
+            BatchSize: 1
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            ScalingConfig: { MaximumConcurrency: 2 } # caps Telegram's share of Bedrock calls
+
   # Web page: private bucket, only CloudFront (OAC) can read it.
   WebBucket:
     Type: AWS::S3::Bucket

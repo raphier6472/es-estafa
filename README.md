@@ -19,7 +19,11 @@ Entry for the Código Facilito AWS Hackathon, Impacto social challenge. Built wi
 
 2. Check Bedrock access: `uv run --with boto3 scripts/bedrock_smoke.py`
 3. App stack: `sam build && sam deploy`, then the page: `./scripts/deploy_web.sh` (prints the CloudFront URL; the page calls `/analyze` on the same origin)
-4. Score the 20 synthetic messages against the live API: `uv run scripts/eval_messages.py <ApiUrl>`
+4. Telegram bot: store the BotFather token yourself (it never goes in the repo or env vars):
+   `read -rs T && aws ssm put-parameter --name /es-estafa/telegram/bot-token --type SecureString --value "$T" && unset T`,
+   create `/es-estafa/telegram/webhook-secret` the same way (`openssl rand -hex 32`), deploy, then
+   `uv run --with boto3 scripts/set_webhook.py` to register the webhook with its secret-token header.
+5. Score the 20 synthetic messages against the live API: `uv run scripts/eval_messages.py <ApiUrl>`
 
 ## Tests
 
