@@ -1,0 +1,55 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Es estafa - scam checker for older adults (web + Telegram), us-east-1
+
+# Skeleton (Friday). Saturday adds Bedrock, Guardrail, Powertools, DynamoDB;
+# Sunday adds Telegram, SQS, Polly, alarms and the dashboard.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 29
+    Tracing: Active
+
+Resources:
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 10
+      CorsConfiguration:
+        AllowMethods: [POST]
+        AllowHeaders: [content-type]
+        AllowOrigins: ["*"] # shortcut: open until the CloudFront domain exists on Saturday, then pin it
+
+  AnalyzerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/es-estafa-analyzer
+      RetentionInDays: 14
+
+  AnalyzerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: es-estafa-analyzer
+      CodeUri: src/analyzer/
+      Handler: app.handler
+      LoggingConfig:
+        LogGroup: !Ref AnalyzerLogGroup
+        LogFormat: JSON
+      # ReservedConcurrentExecutions: 5 is deferred: new accounts often have a
+      # 10-concurrency quota, and Lambda keeps 100 unreserved, so it would fail.
+      Events:
+        Analyze:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /analyze
+            Method: POST
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
