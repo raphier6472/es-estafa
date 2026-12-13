@@ -89,7 +89,7 @@ Resources:
                   - !Sub arn:aws:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31
               - Sid: SamManagedStackRead
                 Effect: Allow
-                Action: cloudformation:DescribeStacks
+                Action: [cloudformation:DescribeStacks, cloudformation:GetTemplate, cloudformation:DescribeStackResource]
                 Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
               - Sid: TemplateChecks
                 Effect: Allow
