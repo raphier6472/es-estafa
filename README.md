@@ -40,3 +40,10 @@ The user's message is never spoken. Because the audio depends only on (risk, typ
 30 MP3s. Each is synthesized once with Polly (voice Lupe, standard engine: us-east-2 has no Spanish
 neural voices), stored in a private S3 bucket that deletes files after 30 days, and served through
 15-minute signed links. If the voice note fails, the written answer is still returned.
+
+## Alertas de la semana
+
+`GET /alertas` returns how many checks fell into each scam type, summed over this ISO week and the
+previous one (judging starts on a Monday, a new week). Only counts are kept: DynamoDB items
+`semana#YYYY-Www` with one number per type. Harmless results ("ninguno") are left out. CloudFront
+caches the answer for 5 minutes, so page loads don't each hit Lambda.

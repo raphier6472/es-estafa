@@ -1,4 +1,4 @@
-"""POST /analyze  {"texto": "...", "imagen": "<base64>", "formato": "png|jpeg|webp"} -> verdict JSON."""
+"""GET /alertas -> weekly counts.  POST /analyze  {"texto": "...", "imagen": "<base64>", "formato": "png|jpeg|webp"} -> verdict JSON."""
 import base64
 import binascii
 import json
@@ -6,7 +6,7 @@ import time
 
 from aws_lambda_powertools.metrics import MetricUnit, single_metric
 
-from analysis import analyze, logger, metrics, tracer
+from analysis import analyze, logger, metrics, tracer, weekly
 from voice import safe_url
 
 MAX_TEXT = 2000
@@ -27,6 +27,10 @@ def _bad(msg):
 @tracer.capture_lambda_handler
 @metrics.log_metrics
 def handler(event, context):
+    if event.get("routeKey") == "GET /alertas":
+        resp = _reply(200, weekly())
+        resp["headers"]["cache-control"] = "public, max-age=300"  # CloudFront serves it for 5 minutes
+        return resp
     raw = event.get("body") or ""
     if event.get("isBase64Encoded"):
         raw = base64.b64decode(raw).decode("utf-8", "replace")

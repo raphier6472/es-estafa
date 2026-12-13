@@ -2,6 +2,7 @@
 
 Never log or store message text: only its hash, the input type, the verdict and timings.
 """
+import collections
 import datetime
 import hashlib
 import json
@@ -134,6 +135,18 @@ def _record(h, risk, kind, store):
                           ExpressionAttributeNames={"#k": kind, "#t": "total"}, ExpressionAttributeValues={":one": 1})
     except ClientError as e:
         logger.warning("weekly counter failed", extra={"code": e.response["Error"]["Code"]})
+
+
+def weekly():
+    """Checks per scam type, this ISO week plus the previous one (judging starts on a Monday)."""
+    today = datetime.datetime.now(datetime.UTC).date()
+    counts = collections.Counter()
+    for day in (today, today - datetime.timedelta(days=7)):
+        item = table.get_item(Key={"h": _week(day)}).get("Item", {}) if table else {}
+        counts.update({k: int(v) for k, v in item.items() if k in verdict.TYPES or k == "total"})
+    total = counts.pop("total", 0)
+    counts.pop("ninguno", None)  # harmless messages are not an alert
+    return {"total": total, "tipos": [{"tipo": k, "texto": verdict.TYPES[k], "n": n} for k, n in counts.most_common()]}
 
 
 def analyze(text="", image=None, fmt="png"):
