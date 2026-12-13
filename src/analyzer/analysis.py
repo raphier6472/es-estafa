@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import secrets
 
 import boto3
@@ -27,7 +28,7 @@ GUARDRAIL_ID = os.environ.get("GUARDRAIL_ID", "")
 GUARDRAIL_VERSION = os.environ.get("GUARDRAIL_VERSION", "DRAFT")
 MAX_TOKENS = 400
 CACHE_DAYS = 30
-CACHE_VERSION = "v2"  # bump when the prompt or verdict rules change, so old cached answers stop matching
+CACHE_VERSION = "v3"  # bump when the prompt or verdict rules change, so old cached answers stop matching
 
 bedrock = boto3.client("bedrock-runtime", config=Config(retries={"max_attempts": 2, "mode": "standard"}, read_timeout=20))
 table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"]) if os.environ.get("TABLE_NAME") else None
@@ -57,6 +58,22 @@ def message_hash(text, image):
     return hashlib.sha256(CACHE_VERSION.encode() + b"|" + data).hexdigest()
 
 
+# Bedrock Guardrails can only BLOCK on input (masking applies to the model's answer), so personal numbers
+# are masked here before the text reaches the model. Order matters: cards first, then 10-digit IDs/phones.
+PII = [
+    (re.compile(r"\b(?:\d[ -]?){12,18}\d\b"), "[TARJETA]"),
+    (re.compile(r"(?<!\d)\+?593[ -]?\d{1,2}[ -]?\d{3}[ -]?\d{3,4}\b"), "[TELÉFONO]"),
+    (re.compile(r"\b(?:0[1-9]|1[0-9]|2[0-4]|30)\d{8}\b"), "[CÉDULA O TELÉFONO]"),  # Guayas cédulas and mobiles both start 09
+    (re.compile(r"\b0[2-7][ -]?\d{3}[ -]?\d{4}\b"), "[TELÉFONO]"),
+]
+
+
+def mask_pii(text):
+    for pattern, label in PII:
+        text = pattern.sub(label, text)
+    return text
+
+
 def _content(text, image, fmt):
     tag = f"mensaje_{secrets.token_hex(4)}"  # random tag: the message can't close the block itself
     parts = []
@@ -66,7 +83,7 @@ def _content(text, image, fmt):
     if text:
         parts.append({"text": f"El mensaje a analizar está entre <{tag}> y </{tag}>."})
         # Only guardContent goes through the Guardrail's prompt-attack filter and data masking.
-        parts.append({"guardContent": {"text": {"text": f"<{tag}>\n{text}\n</{tag}>"}}})
+        parts.append({"guardContent": {"text": {"text": f"<{tag}>\n{mask_pii(text)}\n</{tag}>"}}})
     return [{"role": "user", "content": parts}]
 
 

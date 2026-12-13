@@ -30,7 +30,7 @@ flowchart LR
 | Service | Used for |
 |---|---|
 | Amazon Bedrock (Nova Lite, `us.` inference profile as fallback) | reads the message or screenshot, returns a JSON verdict validated against a strict schema |
-| Bedrock Guardrails | blocks prompt attacks; masks phone, card and Ecuadorian cédula numbers before the model sees them |
+| Bedrock Guardrails | blocks prompt attacks in the message; masks phone, card and cédula numbers in the model's answer (the code masks them before the model sees the text) |
 | Lambda (Python 3.13, arm64) ×3 | analyzer (web), Telegram webhook, Telegram worker; one least-privilege role each |
 | API Gateway HTTP API | `/analyze`, `/alertas`, `/telegram`, throttled to 5 rps (burst 10) |
 | SQS FIFO + DLQ | decouples Telegram from the analysis; dedups Telegram retries by `update_id` |
@@ -69,7 +69,9 @@ The hackathon runs on the account's free credits; budgets alert on real spend be
 
 - us-east-2 has only standard-engine Spanish voices in Polly (no neural); the voice is Lupe.
 - The new account's Lambda concurrency limit is 10, so reserved concurrency can't be set (AWS needs 10 unreserved). The API's 5 rps throttle and the worker's `MaximumConcurrency: 2` bound the load instead. Raising it needs an AWS Support case; the Service Quotas API only accepts values above the 1,000 default.
-- The Guardrail runs as its DRAFT version; publish a numbered version before going beyond the hackathon.
+- The app uses Guardrail version 1 (frozen). Masking: the Guardrail can only block on input, so card, phone and
+  cédula numbers are masked in code before the text reaches the model; the Guardrail also masks them in the
+  model's answer. Screenshots are not masked (neither the code nor the Guardrail can mask an image).
 - The execute-api URL is reachable directly, not only through CloudFront (the throttle applies either way).
 - The bot answers private chats only.
 

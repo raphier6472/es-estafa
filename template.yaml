@@ -24,6 +24,14 @@ Resources:
       # shortcut: the execute-api URL stays reachable directly; WAF on CloudFront (stretch) won't cover it.
 
   # Masks personal numbers and blocks prompt attacks in the forwarded message (guardContent only).
+  # Frozen copy of the Guardrail the app uses. To change the Guardrail: edit ScamGuardrail and rename this
+  # resource (e.g. ScamGuardrailVersion2) so CloudFormation publishes a new numbered version.
+  ScamGuardrailVersion:
+    Type: AWS::Bedrock::GuardrailVersion
+    Properties:
+      GuardrailIdentifier: !GetAtt ScamGuardrail.GuardrailId
+      Description: v1 - hackathon freeze
+
   ScamGuardrail:
     Type: AWS::Bedrock::Guardrail
     Properties:
@@ -108,8 +116,7 @@ Resources:
         Variables:
           MODEL_IDS: amazon.nova-lite-v1:0,us.amazon.nova-lite-v1:0
           GUARDRAIL_ID: !GetAtt ScamGuardrail.GuardrailId
-          # shortcut: DRAFT always tracks the latest Guardrail edits; publish a numbered version before freeze.
-          GUARDRAIL_VERSION: DRAFT
+          GUARDRAIL_VERSION: !GetAtt ScamGuardrailVersion.Version
           TABLE_NAME: !Ref VerdictsTable
           AUDIO_BUCKET: !Ref AudioBucket
           POWERTOOLS_SERVICE_NAME: analyzer
@@ -231,7 +238,7 @@ Resources:
         Variables:
           MODEL_IDS: amazon.nova-lite-v1:0,us.amazon.nova-lite-v1:0
           GUARDRAIL_ID: !GetAtt ScamGuardrail.GuardrailId
-          GUARDRAIL_VERSION: DRAFT
+          GUARDRAIL_VERSION: !GetAtt ScamGuardrailVersion.Version
           TABLE_NAME: !Ref VerdictsTable
           BOT_TOKEN_PARAM: /es-estafa/telegram/bot-token
           AUDIO_BUCKET: !Ref AudioBucket

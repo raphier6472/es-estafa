@@ -98,3 +98,16 @@ def test_weekly_panel_sums_two_weeks_and_skips_harmless(env, monkeypatch):
     assert body["total"] == 7
     assert body["tipos"] == [{"tipo": "banco_falso", "texto": "Alerta falsa de tu banco", "n": 3},
                              {"tipo": "premio", "texto": "Premio o sorteo falso", "n": 3}]
+
+
+def test_personal_numbers_never_reach_the_model(env):
+    from analysis import _content, mask_pii
+    msg = ("Su tarjeta 4111 1111 1111 1111 fue bloqueada. Llame al 0991234567 o al +593 98 765 4321, "
+           "fijo 02-234-5678, cédula 1712345678. Monto 1500 USD, código 4821.")
+    masked = mask_pii(msg)
+    for raw in ("4111", "0991234567", "765 4321", "234-5678", "1712345678"):
+        assert raw not in masked, raw
+    assert "[TARJETA]" in masked and "[TELÉFONO]" in masked and "[CÉDULA O TELÉFONO]" in masked
+    assert "1500 USD" in masked and "4821" in masked  # amounts and short codes stay: they are scam signals
+    sent = json.dumps(_content(msg, None, "png"), ensure_ascii=False)
+    assert "4111" not in sent and "1712345678" not in sent
