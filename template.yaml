@@ -353,7 +353,192 @@ Resources:
             CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized, honors max-age=300
             ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
 
+  # --- Alarms: each maps to a row of the README runbook. All email the cost-guard topic (ALARM and OK). ---
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: es-estafa-api-5xx
+      AlarmDescription: "API 5xx above 5% of requests for 5 minutes. Runbook: README > Alarms > api-5xx."
+      Metrics:
+        - Id: errors
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/ApiGateway, MetricName: 5xx, Dimensions: [{ Name: ApiId, Value: !Ref HttpApi }] }, Period: 60, Stat: Sum }
+        - Id: requests
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/ApiGateway, MetricName: Count, Dimensions: [{ Name: ApiId, Value: !Ref HttpApi }] }, Period: 60, Stat: Sum }
+        - Id: rate
+          Label: 5xx %
+          Expression: "IF(requests > 0, 100 * errors / requests, 0)"
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 5
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 5
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue es-estafa-alert-topic-arn]
+      OKActions: [!ImportValue es-estafa-alert-topic-arn]
+
+  WebLatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: es-estafa-web-p95-latency
+      AlarmDescription: "Web verdict p95 above 10 s (text or screenshot) in 3 of 5 minutes. Runbook: README > Alarms > web-p95-latency."
+      Metrics:
+        - Id: text
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: EsEstafa, MetricName: Latency, Dimensions: [{ Name: service, Value: analyzer }, { Name: entrada, Value: texto }] }, Period: 60, Stat: p95 }
+        - Id: image
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: EsEstafa, MetricName: Latency, Dimensions: [{ Name: service, Value: analyzer }, { Name: entrada, Value: imagen }] }, Period: 60, Stat: p95 }
+        - Id: worst
+          Label: p95 ms (worst input)
+          Expression: "MAX([FILL(text, 0), FILL(image, 0)])"
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 10000
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 3
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue es-estafa-alert-topic-arn]
+      OKActions: [!ImportValue es-estafa-alert-topic-arn]
+
+  BedrockThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: es-estafa-bedrock-throttles
+      AlarmDescription: "Bedrock throttled calls 3 minutes in a row (web or Telegram). Runbook: README > Alarms > bedrock-throttles."
+      Metrics:
+        - Id: web
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: EsEstafa, MetricName: BedrockThrottle, Dimensions: [{ Name: service, Value: analyzer }] }, Period: 60, Stat: Sum }
+        - Id: bot
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: EsEstafa, MetricName: BedrockThrottle, Dimensions: [{ Name: service, Value: telegram-worker }] }, Period: 60, Stat: Sum }
+        - Id: total
+          Label: throttles
+          Expression: "FILL(web, 0) + FILL(bot, 0)"
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue es-estafa-alert-topic-arn]
+      OKActions: [!ImportValue es-estafa-alert-topic-arn]
+
+  QueueAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: es-estafa-telegram-queue-age
+      AlarmDescription: "Oldest Telegram update waiting more than 60 s. Runbook: README > Alarms > telegram-queue-age."
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions: [{ Name: QueueName, Value: !GetAtt TelegramQueue.QueueName }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 60
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue es-estafa-alert-topic-arn]
+      OKActions: [!ImportValue es-estafa-alert-topic-arn]
+
+  DlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: es-estafa-telegram-dlq
+      AlarmDescription: "A Telegram update failed 3 times and is in the dead-letter queue. Runbook: README > Alarms > telegram-dlq."
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt TelegramDLQ.QueueName }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue es-estafa-alert-topic-arn]
+      OKActions: [!ImportValue es-estafa-alert-topic-arn]
+
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: es-estafa-lambda-errors
+      AlarmDescription: "Any Lambda error in a 5-minute window (analyzer, webhook or worker). Runbook: README > Alarms > lambda-errors."
+      Metrics:
+        - Id: analyzer
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref AnalyzerFunction }] }, Period: 300, Stat: Sum }
+        - Id: webhook
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref TelegramWebhookFunction }] }, Period: 300, Stat: Sum }
+        - Id: worker
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref TelegramWorkerFunction }] }, Period: 300, Stat: Sum }
+        - Id: total
+          Label: errors
+          Expression: "FILL(analyzer, 0) + FILL(webhook, 0) + FILL(worker, 0)"
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0
+      EvaluationPeriods: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!ImportValue es-estafa-alert-topic-arn]
+      OKActions: [!ImportValue es-estafa-alert-topic-arn]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: es-estafa
+      DashboardBody: !Sub
+        - |
+          {"widgets": [
+            {"type": "alarm", "x": 0, "y": 0, "width": 24, "height": 3, "properties": {"title": "Alarmas", "alarms": [
+              "${Api5xxAlarm.Arn}", "${WebLatencyAlarm.Arn}", "${BedrockThrottleAlarm.Arn}",
+              "${QueueAgeAlarm.Arn}", "${DlqAlarm.Arn}", "${LambdaErrorsAlarm.Arn}"]}},
+            {"type": "metric", "x": 0, "y": 3, "width": 12, "height": 6, "properties": {"title": "Web: tiempo de respuesta p95 (SLO texto < 6 s, captura < 10 s)",
+              "region": "${AWS::Region}", "period": 60, "stat": "p95", "view": "timeSeries",
+              "metrics": [["EsEstafa", "Latency", "service", "analyzer", "entrada", "texto", {"label": "texto"}],
+                          ["...", "imagen", {"label": "captura"}]],
+              "annotations": {"horizontal": [{"value": 6000, "label": "SLO texto"}, {"value": 10000, "label": "SLO captura"}]}}},
+            {"type": "metric", "x": 12, "y": 3, "width": 12, "height": 6, "properties": {"title": "Telegram: de mensaje a respuesta p95 (SLO < 15 s)",
+              "region": "${AWS::Region}", "period": 60, "stat": "p95", "view": "timeSeries",
+              "metrics": [["EsEstafa", "TelegramLatency", "service", "telegram-worker", {"label": "p95"}]],
+              "annotations": {"horizontal": [{"value": 15000, "label": "SLO"}]}}},
+            {"type": "metric", "x": 0, "y": 9, "width": 12, "height": 6, "properties": {"title": "Veredictos (SLO 99% válidos)",
+              "region": "${AWS::Region}", "period": 300, "stat": "Sum", "view": "timeSeries",
+              "metrics": [["EsEstafa", "ValidVerdict", "service", "analyzer", {"label": "válidos web"}],
+                          ["...", "telegram-worker", {"label": "válidos Telegram"}],
+                          ["EsEstafa", "InvalidVerdict", "service", "analyzer", {"label": "inválidos web"}],
+                          ["...", "telegram-worker", {"label": "inválidos Telegram"}],
+                          ["EsEstafa", "CacheHit", "service", "analyzer", {"label": "desde caché"}],
+                          ["EsEstafa", "PromptAttack", "service", "analyzer", {"label": "ataques de prompt"}]]}},
+            {"type": "metric", "x": 12, "y": 9, "width": 12, "height": 6, "properties": {"title": "Bedrock: throttles (SLO < 1%) y tokens de salida",
+              "region": "${AWS::Region}", "period": 300, "stat": "Sum", "view": "timeSeries",
+              "metrics": [["EsEstafa", "BedrockThrottle", "service", "analyzer", {"label": "throttles web"}],
+                          ["...", "telegram-worker", {"label": "throttles Telegram"}],
+                          ["EsEstafa", "OutputTokens", "service", "analyzer", {"label": "tokens web", "yAxis": "right"}],
+                          ["...", "telegram-worker", {"label": "tokens Telegram", "yAxis": "right"}]]}},
+            {"type": "metric", "x": 0, "y": 15, "width": 12, "height": 6, "properties": {"title": "API: solicitudes y errores",
+              "region": "${AWS::Region}", "period": 60, "stat": "Sum", "view": "timeSeries",
+              "metrics": [["AWS/ApiGateway", "Count", "ApiId", "${HttpApi}", {"label": "solicitudes"}],
+                          [".", "4xx", ".", ".", {"label": "4xx"}],
+                          [".", "5xx", ".", ".", {"label": "5xx"}]]}},
+            {"type": "metric", "x": 12, "y": 15, "width": 12, "height": 6, "properties": {"title": "Cola de Telegram",
+              "region": "${AWS::Region}", "period": 60, "stat": "Maximum", "view": "timeSeries",
+              "metrics": [["AWS/SQS", "ApproximateAgeOfOldestMessage", "QueueName", "${QueueName}", {"label": "mensaje más antiguo (s)"}],
+                          [".", "ApproximateNumberOfMessagesVisible", ".", "${DlqName}", {"label": "mensajes en DLQ", "yAxis": "right"}]]}},
+            {"type": "metric", "x": 0, "y": 21, "width": 24, "height": 6, "properties": {"title": "Lambda: errores, throttles y duración p95",
+              "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+              "metrics": [["AWS/Lambda", "Errors", "FunctionName", "${AnalyzerFunction}", {"stat": "Sum", "label": "errores analyzer"}],
+                          ["...", "${TelegramWebhookFunction}", {"stat": "Sum", "label": "errores webhook"}],
+                          ["...", "${TelegramWorkerFunction}", {"stat": "Sum", "label": "errores worker"}],
+                          [".", "Throttles", ".", "${AnalyzerFunction}", {"stat": "Sum", "label": "throttles analyzer"}],
+                          [".", "Duration", ".", "${AnalyzerFunction}", {"stat": "p95", "label": "duración p95 analyzer", "yAxis": "right"}],
+                          ["...", "${TelegramWorkerFunction}", {"stat": "p95", "label": "duración p95 worker", "yAxis": "right"}]]}}
+          ]}
+        - QueueName: !GetAtt TelegramQueue.QueueName
+          DlqName: !GetAtt TelegramDLQ.QueueName
+
 Outputs:
+  DashboardUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/es-estafa
   WebUrl:
     Value: !Sub "https://${WebDistribution.DomainName}"
   WebBucketName:
