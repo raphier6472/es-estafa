@@ -4,7 +4,74 @@ A web page and a Telegram bot where an older adult pastes text, uploads a screen
 
 Entry for the Código Facilito AWS Hackathon, Impacto social challenge. Built with AWS SAM in us-east-2.
 
-> Work in progress. Architecture, costs and the alarm runbook land here by Sunday.
+## Architecture
+
+```mermaid
+flowchart LR
+  user([Persona mayor]) -->|página web| cf[CloudFront<br/>+ security headers]
+  cf -->|/| s3web[(S3 web, privado<br/>OAC)]
+  cf -->|/analyze, /alertas| api[API Gateway HTTP API<br/>5 rps, ráfaga 10]
+  tg([Telegram]) -->|webhook + secret token| api
+  api --> analyzer[Lambda analyzer]
+  api --> webhook[Lambda webhook<br/>valida el secreto]
+  webhook --> q[[SQS FIFO]] --> worker[Lambda worker<br/>20 revisiones/chat/hora]
+  q -. 3 fallos .-> dlq[[DLQ]]
+  analyzer & worker --> core{{núcleo de análisis<br/>URLs, caché, veredicto}}
+  core --> guard[Bedrock Guardrail<br/>prompt attack + PII]
+  core --> nova[Bedrock Nova Lite<br/>JSON validado, falla cerrado]
+  core --> ddb[(DynamoDB<br/>hash, tipo, riesgo, fecha)]
+  core --> polly[Polly] --> s3audio[(S3 audio<br/>links firmados 15 min)]
+  worker -->|respuesta + nota de voz| tg
+  ssm[(Parameter Store<br/>SecureString)] -.-> webhook & worker
+  cw[CloudWatch<br/>6 alarmas + dashboard] --> sns[SNS email]
+  trail[CloudTrail<br/>validación de logs] --> s3trail[(S3 auditoría)]
+```
+
+| Service | Used for |
+|---|---|
+| Amazon Bedrock (Nova Lite, `us.` inference profile as fallback) | reads the message or screenshot, returns a JSON verdict validated against a strict schema |
+| Bedrock Guardrails | blocks prompt attacks; masks phone, card and Ecuadorian cédula numbers before the model sees them |
+| Lambda (Python 3.13, arm64) ×3 | analyzer (web), Telegram webhook, Telegram worker; one least-privilege role each |
+| API Gateway HTTP API | `/analyze`, `/alertas`, `/telegram`, throttled to 5 rps (burst 10) |
+| SQS FIFO + DLQ | decouples Telegram from the analysis; dedups Telegram retries by `update_id` |
+| DynamoDB | verdict cache by SHA-256 hash, weekly counters, per-chat hourly limit; no message text |
+| Polly | spoken verdict (risk, type, next step), cached in a private S3 bucket |
+| S3 + CloudFront | the web page (Origin Access Control), audio notes, audit logs |
+| Systems Manager Parameter Store | bot token and webhook secret as SecureStrings |
+| CloudWatch, X-Ray, SNS | logs (14 days), tracing, 6 alarms, dashboard, email alerts |
+| CloudTrail | management events, all regions, log file validation |
+| AWS Budgets, Cost Anomaly Detection | USD 20/month, USD 3/day (credits excluded), anomaly ≥ USD 5 |
+
+## Security and privacy
+
+- The message is never stored or logged: DynamoDB keeps only a SHA-256 hash, the type, the risk and the date; logs carry hashes and labels. Bedrock model invocation logging stays off.
+- The message reaches the model inside a randomly named delimited block, marked as untrusted data; the Guardrail checks only that block for prompt attacks.
+- Links are never opened. They are flagged (shorteners, raw IPs, punycode, look-alike brand domains) and shown defanged (`hxxps://banco-ejemplo[.]com`).
+- Fails closed: an invalid or missing model answer becomes "no pudimos revisar" with the safe advice, never "es seguro". A summary that claims a message is safe is replaced.
+- Telegram: the webhook checks the `X-Telegram-Bot-Api-Secret-Token` header (constant-time compare) before anything else and answers 401 otherwise. Token and secret live only in Parameter Store.
+- Private buckets everywhere, TLS-only bucket policies, CloudFront security headers, short-lived signed links for audio.
+
+## Costs
+
+Estimated per 1,000 checks, us-east-2 on-demand prices:
+
+| Item | Estimate |
+|---|---|
+| Bedrock Guardrail (prompt attack + sensitive information, ~1 text unit per check; PII also checks the answer) | ~USD 0.25–0.35 |
+| Nova Lite (~800 input + ~200 output tokens per text check; screenshots ~2x) | ~USD 0.10–0.20 |
+| Polly (about 30 clips total, then served from S3) | < USD 0.01 |
+| Lambda, API Gateway, SQS, DynamoDB (5/5 provisioned), CloudFront, S3, CloudTrail (first trail), CloudWatch (6 alarms, 1 dashboard) | free tier / cents |
+| **Total** | **≈ USD 0.40–0.55 per 1,000 checks** |
+
+The hackathon runs on the account's free credits; budgets alert on real spend before credits, so a runaway loop shows up the same day.
+
+## Known limits
+
+- us-east-2 has only standard-engine Spanish voices in Polly (no neural); the voice is Lupe.
+- The new account's Lambda concurrency limit is 10, so reserved concurrency can't be set (AWS needs 10 unreserved). The API's 5 rps throttle and the worker's `MaximumConcurrency: 2` bound the load instead. Raising it needs an AWS Support case; the Service Quotas API only accepts values above the 1,000 default.
+- The Guardrail runs as its DRAFT version; publish a numbered version before going beyond the hackathon.
+- The execute-api URL is reachable directly, not only through CloudFront (the throttle applies either way).
+- The bot answers private chats only.
 
 ## Setup
 
