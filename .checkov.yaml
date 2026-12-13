@@ -1,0 +1,22 @@
+# Checks skipped on purpose for this design (serverless, 1-week demo, USD 100 credits).
+# Every other checkov finding fails the pipeline.
+framework:
+  - cloudformation
+  - secrets
+skip-check:
+  - CKV_AWS_117  # Lambda in a VPC: no private resources to reach; a VPC adds NAT cost and cold starts
+  - CKV_AWS_119  # DynamoDB CMK: table holds only hash/type/risk/date; AWS-owned key encrypts it at rest
+  - CKV_AWS_158  # Log group KMS: logs carry no message text (checked); CMK costs USD 1/month per key
+  - CKV_AWS_173  # Lambda env KMS: env vars hold no secrets (Telegram secrets live in SSM SecureString)
+  - CKV_AWS_35   # CloudTrail CMK: SSE-S3 on a private bucket is enough for the demo
+  - CKV_AWS_26   # SNS KMS: alias/aws/sns would block CloudWatch alarms and Budgets from publishing
+  - CKV_AWS_27   # SQS KMS: queues use SqsManagedSseEnabled (SSE-SQS); checkov only accepts KMS
+  - CKV_AWS_116  # Lambda DLQ: the worker is SQS-fed and the queue has a DLQ; API Lambdas are synchronous
+  - CKV_AWS_115  # Reserved concurrency: account quota is 10, so it can't be reserved (README known limit)
+  - CKV_AWS_174  # CloudFront TLS: default *.cloudfront.net certificate can't set a minimum TLS version
+  - CKV_AWS_28   # DynamoDB PITR: table is a rebuildable cache with a TTL
+  - CKV_AWS_21   # S3 versioning: web bucket is redeployed from git; trail bucket is Retain with expiry
+  - CKV_AWS_18   # S3 access logs: CloudTrail already records the API calls that matter
+  - CKV_AWS_86   # CloudFront access logs: not needed for the demo; CloudWatch metrics cover traffic
+  - CKV_AWS_95   # API Gateway access logs: each Lambda logs its own requests with a request id
+  - CKV_AWS_68   # WAF on CloudFront: stretch item, about USD 5+/month; decide before Monday
