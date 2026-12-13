@@ -92,6 +92,21 @@ The hackathon runs on the account's free credits; budgets alert on real spend be
    `uv run --with boto3 scripts/set_webhook.py` to register the webhook with its secret-token header.
 5. Score the 20 synthetic messages against the live API: `uv run scripts/eval_messages.py <ApiUrl>`
 
+## CI/CD (GitHub Actions)
+
+`.github/workflows/deploy.yml` runs on every push and pull request: pytest, cfn-lint, checkov (accepted skips
+with reasons in `.checkov.yaml`) and gitleaks over the whole history. On `main` it then deploys with
+`sam deploy` and syncs the page.
+
+No AWS keys live in GitHub. `infra/github-oidc.yaml` creates a GitHub OIDC provider and two roles:
+- `GitHubDeployRole`, assumable only by this repo's `main` branch, which can only run CloudFormation
+  change sets on the `es-estafa` stack, upload artifacts, sync the web bucket and invalidate CloudFront;
+- `CfnExecRole`, which CloudFormation uses to make the changes (PowerUser, plus IAM only for `es-estafa-*` roles).
+
+One-time setup: deploy `infra/github-oidc.yaml` with `SamBucket=<aws-sam-cli-managed-default SourceBucket>`,
+then store its two outputs as repo secrets `AWS_DEPLOY_ROLE_ARN` and `CFN_EXEC_ROLE_ARN` (they hold the account ID,
+so they stay out of the code).
+
 ## Tests
 
 Offline, Bedrock and DynamoDB stubbed:

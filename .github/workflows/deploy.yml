@@ -1,0 +1,69 @@
+# Checks on every push and PR; deploy on main only, through OIDC (no AWS keys stored in GitHub).
+name: checks-and-deploy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false # never interrupt a CloudFormation update halfway
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks scans the whole history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tests
+        run: |
+          pip install --quiet pytest boto3 "aws-lambda-powertools[tracer]==3.*"
+          pytest -q
+      - name: cfn-lint
+        run: |
+          pip install --quiet cfn-lint
+          cfn-lint template.yaml infra/*.yaml
+      - name: checkov
+        run: |
+          pip install --quiet checkov
+          checkov --config-file .checkov.yaml -f template.yaml -f infra/cost-guard.yaml -f infra/github-oidc.yaml --compact --quiet
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.21.2 git /repo --no-banner --redact
+
+  deploy:
+    needs: checks
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC token for the deploy role
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-2
+      - name: sam build
+        run: sam build
+      - name: sam deploy
+        env:
+          SAM_CLI_TELEMETRY: "0"
+        run: >
+          sam deploy --no-confirm-changeset --no-fail-on-empty-changeset
+          --role-arn "${{ secrets.CFN_EXEC_ROLE_ARN }}"
+      - name: Web page
+        run: ./scripts/deploy_web.sh
