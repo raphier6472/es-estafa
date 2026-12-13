@@ -14,6 +14,7 @@ from botocore.exceptions import ClientError
 import analysis
 import telegram
 from analysis import logger, metrics, tracer
+from voice import safe_url
 
 MAX_TEXT = 2000
 MAX_IMAGE = 2 * 1024 * 1024
@@ -93,6 +94,12 @@ def handle(update):
     image = telegram.download(photo["file_id"]) if photo else None
     reply = analysis.analyze(text=text[:MAX_TEXT], image=image, fmt="jpeg")
     telegram.call("sendMessage", chat_id=chat_id, text=format_reply(reply), link_preview_options={"is_disabled": True})
+    audio = safe_url(reply)
+    if audio:
+        try:
+            telegram.call("sendVoice", chat_id=chat_id, voice=audio)
+        except Exception as e:  # the text answer already went out; a missing voice note is not worth a retry
+            logger.warning("sendVoice failed", extra={"error": str(e)[:100]})
     # SLO: message received by Telegram -> reply sent.
     metrics.add_metric(name="TelegramLatency", unit=MetricUnit.Milliseconds, value=max(0, time.time() - msg.get("date", time.time())) * 1000)
     logger.info("telegram reply sent", extra={"chat": chat_hash[:8], "riesgo": reply["riesgo"], "entrada": "imagen" if image else "texto"})

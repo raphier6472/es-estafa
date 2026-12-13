@@ -32,3 +32,11 @@ Offline, Bedrock and DynamoDB stubbed:
 ```sh
 uv run --python 3.13 --with pytest --with boto3 --with 'aws-lambda-powertools[tracer]' pytest -q
 ```
+
+## Voice notes (Polly)
+
+Each answer includes a short voice note: the risk headline, the scam type and the safe next step.
+The user's message is never spoken. Because the audio depends only on (risk, type), there are about
+30 MP3s. Each is synthesized once with Polly (voice Lupe, standard engine: us-east-2 has no Spanish
+neural voices), stored in a private S3 bucket that deletes files after 30 days, and served through
+15-minute signed links. If the voice note fails, the written answer is still returned.

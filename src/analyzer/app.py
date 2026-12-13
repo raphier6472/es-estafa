@@ -7,6 +7,7 @@ import time
 from aws_lambda_powertools.metrics import MetricUnit, single_metric
 
 from analysis import analyze, logger, metrics, tracer
+from voice import safe_url
 
 MAX_TEXT = 2000
 MAX_IMAGE = 2 * 1024 * 1024
@@ -62,4 +63,5 @@ def handler(event, context):
     with single_metric(name="Latency", unit=MetricUnit.Milliseconds, value=(time.perf_counter() - t0) * 1000,
                        namespace=metrics.namespace) as m:
         m.add_dimension(name="entrada", value="imagen" if image else "texto")
+    reply["audio_url"] = safe_url(reply)
     return _reply(200, reply)

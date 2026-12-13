@@ -58,6 +58,37 @@ Resources:
       KeySchema: [{ AttributeName: h, KeyType: HASH }]
       TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
 
+  # Polly voice notes: private, reached only through short-lived signed links; regenerated on demand.
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      LifecycleConfiguration:
+        Rules: [{ Id: expire-voice-notes, Status: Enabled, ExpirationInDays: 30 }]
+
+  AudioBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AudioBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt AudioBucket.Arn, !Sub "${AudioBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
   AnalyzerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -80,6 +111,7 @@ Resources:
           # shortcut: DRAFT always tracks the latest Guardrail edits; publish a numbered version before freeze.
           GUARDRAIL_VERSION: DRAFT
           TABLE_NAME: !Ref VerdictsTable
+          AUDIO_BUCKET: !Ref AudioBucket
           POWERTOOLS_SERVICE_NAME: analyzer
           POWERTOOLS_METRICS_NAMESPACE: EsEstafa
       Policies:
@@ -96,6 +128,12 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !GetAtt VerdictsTable.Arn
+            - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: "*"
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub "${AudioBucket.Arn}/voz/*"
       # ReservedConcurrentExecutions: 5 is deferred: new accounts often have a
       # 10-concurrency quota, and Lambda keeps 100 unreserved, so it would fail.
       Events:
@@ -190,6 +228,7 @@ Resources:
           GUARDRAIL_VERSION: DRAFT
           TABLE_NAME: !Ref VerdictsTable
           BOT_TOKEN_PARAM: /es-estafa/telegram/bot-token
+          AUDIO_BUCKET: !Ref AudioBucket
           POWERTOOLS_SERVICE_NAME: telegram-worker
           POWERTOOLS_METRICS_NAMESPACE: EsEstafa
       Policies:
@@ -209,6 +248,12 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !GetAtt VerdictsTable.Arn
+            - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: "*"
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub "${AudioBucket.Arn}/voz/*"
       Events:
         Updates:
           Type: SQS
