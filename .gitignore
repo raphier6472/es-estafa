@@ -1,4 +1,4 @@
-# Secrets: never commit
+# Secretos: nunca se suben al repositorio
 .env
 .env.*
 !.env.example
@@ -14,7 +14,7 @@ credentials.json
 *.tfvars
 samconfig.local.toml
 
-# Build and tooling
+# Compilación y herramientas
 .aws-sam/
 __pycache__/
 *.pyc
@@ -23,12 +23,12 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 
-# Editors and OS
+# Editores y sistema operativo
 .vscode/
 .idea/
 .DS_Store
 
-# Local test output (may hold Bedrock replies)
+# Salida local de pruebas (puede contener respuestas de Bedrock)
 scratch/
 docs/bases/
 
