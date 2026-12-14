@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Es estafa - scam checker for older adults (web + Telegram), us-east-2
+Description: Es estafa - verificador de estafas para personas mayores (web + Telegram), us-east-2
 
 # Saturday: analyzer with Bedrock, Guardrail, Powertools and the DynamoDB cache.
 # Next: web page (S3 + CloudFront); Sunday adds Telegram, SQS, Polly, alarms and the dashboard.
@@ -365,7 +365,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: es-estafa-api-5xx
-      AlarmDescription: "API 5xx above 5% of requests for 5 minutes. Runbook: README > Alarms > api-5xx."
+      AlarmDescription: "Más del 5 % de las solicitudes a la API devuelven 5xx durante 5 minutos. Procedimiento: README > Alarmas y procedimiento de respuesta > es-estafa-api-5xx."
       Metrics:
         - Id: errors
           ReturnData: false
@@ -388,7 +388,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: es-estafa-web-p95-latency
-      AlarmDescription: "Web verdict p95 above 10 s (text or screenshot) in 3 of 5 minutes. Runbook: README > Alarms > web-p95-latency."
+      AlarmDescription: "El p95 de los veredictos web (texto o captura) supera 10 s en 3 de 5 minutos. Procedimiento: README > Alarmas y procedimiento de respuesta > es-estafa-web-p95-latency."
       Metrics:
         - Id: text
           ReturnData: false
@@ -411,7 +411,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: es-estafa-bedrock-throttles
-      AlarmDescription: "Bedrock throttled calls 3 minutes in a row (web or Telegram). Runbook: README > Alarms > bedrock-throttles."
+      AlarmDescription: "Bedrock limitó llamadas 3 minutos seguidos (web o Telegram). Procedimiento: README > Alarmas y procedimiento de respuesta > es-estafa-bedrock-throttles."
       Metrics:
         - Id: web
           ReturnData: false
@@ -434,7 +434,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: es-estafa-telegram-queue-age
-      AlarmDescription: "Oldest Telegram update waiting more than 60 s. Runbook: README > Alarms > telegram-queue-age."
+      AlarmDescription: "La actualización de Telegram más antigua espera más de 60 s. Procedimiento: README > Alarmas y procedimiento de respuesta > es-estafa-telegram-queue-age."
       Namespace: AWS/SQS
       MetricName: ApproximateAgeOfOldestMessage
       Dimensions: [{ Name: QueueName, Value: !GetAtt TelegramQueue.QueueName }]
@@ -451,7 +451,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: es-estafa-telegram-dlq
-      AlarmDescription: "A Telegram update failed 3 times and is in the dead-letter queue. Runbook: README > Alarms > telegram-dlq."
+      AlarmDescription: "Una actualización de Telegram falló 3 veces y está en la cola de mensajes fallidos. Procedimiento: README > Alarmas y procedimiento de respuesta > es-estafa-telegram-dlq."
       Namespace: AWS/SQS
       MetricName: ApproximateNumberOfMessagesVisible
       Dimensions: [{ Name: QueueName, Value: !GetAtt TelegramDLQ.QueueName }]
@@ -468,7 +468,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: es-estafa-lambda-errors
-      AlarmDescription: "Any Lambda error in a 5-minute window (analyzer, webhook or worker). Runbook: README > Alarms > lambda-errors."
+      AlarmDescription: "Cualquier error de Lambda en una ventana de 5 minutos (analyzer, webhook o worker). Procedimiento: README > Alarmas y procedimiento de respuesta > es-estafa-lambda-errors."
       Metrics:
         - Id: analyzer
           ReturnData: false

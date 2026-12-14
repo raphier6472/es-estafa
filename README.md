@@ -1,154 +1,154 @@
 # ¿Es estafa?
 
-A web page and a Telegram bot where an older adult pastes text, uploads a screenshot or forwards a suspicious message, and gets back, in Spanish: a risk level, the scam type in plain words, the red flags quoted from the message, one safe next step, and a short voice note. It never says a message is "safe" and never opens links.
+Una página web y un bot de Telegram donde una persona mayor pega un texto, sube una captura o reenvía un mensaje sospechoso, y recibe en español: el nivel de riesgo, el tipo de estafa en palabras sencillas, las señales de alerta citadas del propio mensaje, un solo paso seguro y una nota de voz breve. Nunca dice que un mensaje es "seguro" y nunca abre los enlaces.
 
-Entry for the Código Facilito AWS Hackathon, Impacto social challenge. Built with AWS SAM in us-east-2.
+Proyecto para el Hackathon de AWS de Código Facilito, reto de Impacto social. Construido con AWS SAM en us-east-2.
 
+- **Demo en vivo:** <https://d2pxrnc5jn4o4a.cloudfront.net>
+- **Bot de Telegram:** [@scambootbot](https://t.me/scambootbot)
 
-## Architecture
+## Arquitectura
 
 ```mermaid
 flowchart LR
-  user([Persona mayor]) -->|página web| cf[CloudFront<br/>+ security headers]
+  user([Persona mayor]) -->|página web| cf[CloudFront<br/>+ cabeceras de seguridad]
   cf -->|/| s3web[(S3 web, privado<br/>OAC)]
   cf -->|/analyze, /alertas| api[API Gateway HTTP API<br/>5 rps, ráfaga 10]
-  tg([Telegram]) -->|webhook + secret token| api
+  tg([Telegram]) -->|webhook + token secreto| api
   api --> analyzer[Lambda analyzer]
   api --> webhook[Lambda webhook<br/>valida el secreto]
   webhook --> q[[SQS FIFO]] --> worker[Lambda worker<br/>20 revisiones/chat/hora]
   q -. 3 fallos .-> dlq[[DLQ]]
   analyzer & worker --> core{{núcleo de análisis<br/>URLs, caché, veredicto}}
-  core --> guard[Bedrock Guardrail<br/>prompt attack + PII]
+  core --> guard[Bedrock Guardrail<br/>ataque de prompt + datos personales]
   core --> nova[Bedrock Nova Lite<br/>JSON validado, falla cerrado]
   core --> ddb[(DynamoDB<br/>hash, tipo, riesgo, fecha)]
-  core --> polly[Polly] --> s3audio[(S3 audio<br/>links firmados 15 min)]
+  core --> polly[Polly] --> s3audio[(S3 audio<br/>enlaces firmados 15 min)]
   worker -->|respuesta + nota de voz| tg
   ssm[(Parameter Store<br/>SecureString)] -.-> webhook & worker
-  cw[CloudWatch<br/>6 alarmas + dashboard] --> sns[SNS email]
+  cw[CloudWatch<br/>6 alarmas + dashboard] --> sns[SNS correo]
   trail[CloudTrail<br/>validación de logs] --> s3trail[(S3 auditoría)]
 ```
 
-| Service | Used for |
+| Servicio | Para qué se usa |
 |---|---|
-| Amazon Bedrock (Nova Lite, `us.` inference profile as fallback) | reads the message or screenshot, returns a JSON verdict validated against a strict schema |
-| Bedrock Guardrails | blocks prompt attacks in the message; masks phone, card and cédula numbers in the model's answer (the code masks them before the model sees the text) |
-| Lambda (Python 3.13, arm64) ×3 | analyzer (web), Telegram webhook, Telegram worker; one least-privilege role each |
-| API Gateway HTTP API | `/analyze`, `/alertas`, `/telegram`, throttled to 5 rps (burst 10) |
-| SQS FIFO + DLQ | decouples Telegram from the analysis; dedups Telegram retries by `update_id` |
-| DynamoDB | verdict cache by SHA-256 hash, weekly counters, per-chat hourly limit; no message text |
-| Polly | spoken verdict (risk, type, next step), cached in a private S3 bucket |
-| S3 + CloudFront | the web page (Origin Access Control), audio notes, audit logs |
-| Systems Manager Parameter Store | bot token and webhook secret as SecureStrings |
-| CloudWatch, X-Ray, SNS | logs (14 days), tracing, 6 alarms, dashboard, email alerts |
-| CloudTrail | management events, all regions, log file validation |
-| AWS Budgets, Cost Anomaly Detection | USD 20/month, USD 3/day (credits excluded), anomaly ≥ USD 5 |
+| Amazon Bedrock (Nova Lite, con el perfil de inferencia `us.` como respaldo) | lee el mensaje o la captura y devuelve un veredicto en JSON validado contra un esquema estricto |
+| Bedrock Guardrails | bloquea ataques de prompt dentro del mensaje; oculta números de teléfono, tarjeta y cédula en la respuesta del modelo (el código ya los oculta antes de que el modelo vea el texto) |
+| Lambda (Python 3.13, arm64) ×3 | analyzer (web), webhook de Telegram y worker de Telegram; cada una con su propio rol de mínimo privilegio |
+| API Gateway HTTP API | `/analyze`, `/alertas`, `/telegram`, limitado a 5 solicitudes por segundo (ráfaga de 10) |
+| SQS FIFO + DLQ | desacopla Telegram del análisis; descarta los reintentos duplicados de Telegram por `update_id` |
+| DynamoDB | caché de veredictos por hash SHA-256, contadores semanales y límite por chat y por hora; nunca el texto del mensaje |
+| Polly | veredicto hablado (riesgo, tipo y paso siguiente), guardado en un bucket S3 privado |
+| S3 + CloudFront | la página web (Origin Access Control), las notas de voz y los registros de auditoría |
+| Systems Manager Parameter Store | token del bot y secreto del webhook como SecureString |
+| CloudWatch, X-Ray, SNS | logs (14 días), trazas, 6 alarmas, dashboard y alertas por correo |
+| CloudTrail | eventos de administración en todas las regiones, con validación de archivos de log |
+| AWS Budgets, Cost Anomaly Detection | USD 20 al mes, USD 3 al día (sin contar créditos), anomalías desde USD 5 |
 
-## Security and privacy
+## Seguridad y privacidad
 
-- The message is never stored or logged: DynamoDB keeps only a SHA-256 hash, the type, the risk and the date; logs carry hashes and labels. Bedrock model invocation logging stays off.
-- The message reaches the model inside a randomly named delimited block, marked as untrusted data; the Guardrail checks only that block for prompt attacks.
-- Links are never opened. They are flagged (shorteners, raw IPs, punycode, look-alike brand domains) and shown defanged (`hxxps://banco-ejemplo[.]com`).
-- Fails closed: an invalid or missing model answer becomes "no pudimos revisar" with the safe advice, never "es seguro". A summary that claims a message is safe is replaced.
-- Telegram: the webhook checks the `X-Telegram-Bot-Api-Secret-Token` header (constant-time compare) before anything else and answers 401 otherwise. Token and secret live only in Parameter Store.
-- Private buckets everywhere, TLS-only bucket policies, CloudFront security headers, short-lived signed links for audio.
+- El mensaje nunca se guarda ni se registra: DynamoDB conserva solo un hash SHA-256, el tipo, el riesgo y la fecha; los logs llevan hashes y etiquetas. El registro de invocaciones de Bedrock está desactivado.
+- El mensaje llega al modelo dentro de un bloque delimitado con un nombre aleatorio, marcado como dato no confiable; el Guardrail revisa solo ese bloque en busca de ataques de prompt.
+- Los enlaces nunca se abren. Se marcan (acortadores, IP directas, punycode, dominios que imitan marcas) y se muestran desactivados (`hxxps://banco-ejemplo[.]com`).
+- Falla cerrado: si la respuesta del modelo falta o no es válida, la persona ve "no pudimos revisar" con el consejo seguro, nunca "es seguro". Un resumen que afirme que un mensaje es seguro se reemplaza.
+- Telegram: el webhook revisa la cabecera `X-Telegram-Bot-Api-Secret-Token` (comparación en tiempo constante) antes de cualquier otra cosa y, si no coincide, responde 401. El token y el secreto viven solo en Parameter Store.
+- Buckets privados en todos los casos, políticas que exigen TLS, cabeceras de seguridad en CloudFront y enlaces firmados de corta duración para el audio.
 
-## Costs
+## Costos
 
-Estimated per 1,000 checks, us-east-2 on-demand prices:
+Estimación por cada 1000 revisiones, con precios bajo demanda de us-east-2:
 
-| Item | Estimate |
+| Concepto | Estimación |
 |---|---|
-| Bedrock Guardrail (prompt attack + sensitive information, ~1 text unit per check; PII also checks the answer) | ~USD 0.25–0.35 |
-| Nova Lite (~800 input + ~200 output tokens per text check; screenshots ~2x) | ~USD 0.10–0.20 |
-| Polly (about 30 clips total, then served from S3) | < USD 0.01 |
-| Lambda, API Gateway, SQS, DynamoDB (5/5 provisioned), CloudFront, S3, CloudTrail (first trail), CloudWatch (6 alarms, 1 dashboard) | free tier / cents |
-| **Total** | **≈ USD 0.40–0.55 per 1,000 checks** |
+| Bedrock Guardrail (ataque de prompt + información sensible, ~1 unidad de texto por revisión; los datos personales también se revisan en la respuesta) | ~USD 0,25–0,35 |
+| Nova Lite (~800 tokens de entrada + ~200 de salida por revisión de texto; las capturas, ~2 veces más) | ~USD 0,10–0,20 |
+| Polly (unos 30 audios en total; después se sirven desde S3) | < USD 0,01 |
+| Lambda, API Gateway, SQS, DynamoDB (5/5 aprovisionado), CloudFront, S3, CloudTrail (primer trail), CloudWatch (6 alarmas, 1 dashboard) | capa gratuita / centavos |
+| **Total** | **≈ USD 0,40–0,55 por cada 1000 revisiones** |
 
-The hackathon runs on the account's free credits; budgets alert on real spend before credits, so a runaway loop shows up the same day.
+El hackathon usa los créditos gratuitos de la cuenta; los presupuestos alertan sobre el gasto real antes de aplicar créditos, así que un bucle descontrolado se detecta el mismo día.
 
-## Known limits
+## Limitaciones conocidas
 
-- us-east-2 has only standard-engine Spanish voices in Polly (no neural); the voice is Lupe.
-- The new account's Lambda concurrency limit is 10, so reserved concurrency can't be set (AWS needs 10 unreserved). The API's 5 rps throttle and the worker's `MaximumConcurrency: 2` bound the load instead. Raising it needs an AWS Support case; the Service Quotas API only accepts values above the 1,000 default.
-- The app uses Guardrail version 1 (frozen). Masking: the Guardrail can only block on input, so card, phone and
-  cédula numbers are masked in code before the text reaches the model; the Guardrail also masks them in the
-  model's answer. Screenshots are not masked (neither the code nor the Guardrail can mask an image).
-- The execute-api URL is reachable directly, not only through CloudFront (the throttle applies either way).
-- The bot answers private chats only.
+- En us-east-2, Polly solo tiene voces en español con el motor estándar (no neural); la voz es Lupe.
+- El límite de concurrencia de Lambda de la cuenta nueva es 10, así que no se puede reservar concurrencia (AWS exige 10 sin reservar). El límite de 5 rps de la API y el `MaximumConcurrency: 2` del worker acotan la carga. Subirlo requiere un caso de AWS Support; la API de Service Quotas solo acepta valores mayores a 1000.
+- La aplicación usa la versión 1 del Guardrail (congelada). En la entrada, el Guardrail solo puede bloquear, así que los números de tarjeta, teléfono y cédula se ocultan en el código antes de que el texto llegue al modelo; el Guardrail además los oculta en la respuesta. Las capturas no se ocultan (ni el código ni el Guardrail pueden ocultar datos dentro de una imagen).
+- La URL de execute-api se puede usar directamente, no solo a través de CloudFront (el límite de solicitudes aplica igual).
+- El bot responde solo en chats privados.
 
-## Setup
+## Instalación
 
-1. Cost guardrails and the alert topic (once per account):
+1. Protección de costos y tema de alertas (una vez por cuenta):
 
    ```sh
    aws cloudformation deploy --region us-east-2 --stack-name es-estafa-cost-guard \
-     --template-file infra/cost-guard.yaml --parameter-overrides AlertEmail=you@example.com
+     --template-file infra/cost-guard.yaml --parameter-overrides AlertEmail=tu@ejemplo.com
    ```
 
-   Confirm the SNS subscription email. If the account already has an AWS-services anomaly monitor, also pass `ExistingAnomalyMonitorArn=<its ARN>`.
+   Confirma el correo de suscripción de SNS. Si la cuenta ya tiene un monitor de anomalías de servicios de AWS, pasa también `ExistingAnomalyMonitorArn=<su ARN>`.
 
-2. Check Bedrock access: `uv run --with boto3 scripts/bedrock_smoke.py`
-3. App stack: `sam build && sam deploy`, then the page: `./scripts/deploy_web.sh` (prints the CloudFront URL; the page calls `/analyze` on the same origin)
-4. Telegram bot: store the BotFather token yourself (it never goes in the repo or env vars):
-   `read -rs T && aws ssm put-parameter --name /es-estafa/telegram/bot-token --type SecureString --value "$T" && unset T`,
-   create `/es-estafa/telegram/webhook-secret` the same way (`openssl rand -hex 32`), deploy, then
-   `uv run --with boto3 scripts/set_webhook.py` to register the webhook with its secret-token header.
-5. Score the 20 synthetic messages against the live API: `uv run scripts/eval_messages.py <ApiUrl>`
+2. Verifica el acceso a Bedrock: `uv run --with boto3 scripts/bedrock_smoke.py`
+3. Stack de la aplicación: `sam build && sam deploy`; luego la página: `./scripts/deploy_web.sh` (muestra la URL de CloudFront; la página llama a `/analyze` en el mismo origen).
+4. Bot de Telegram: guarda tú mismo el token de BotFather (nunca va en el repositorio ni en variables de entorno):
+   `read -rs T && aws ssm put-parameter --name /es-estafa/telegram/bot-token --type SecureString --value "$T" && unset T`.
+   Crea `/es-estafa/telegram/webhook-secret` de la misma forma (`openssl rand -hex 32`), despliega y luego ejecuta
+   `uv run --with boto3 scripts/set_webhook.py` para registrar el webhook con su cabecera de token secreto.
+5. Evalúa los 20 mensajes sintéticos contra la API en vivo: `uv run scripts/eval_messages.py <ApiUrl>`
 
 ## CI/CD (GitHub Actions)
 
-`.github/workflows/deploy.yml` runs on every push and pull request: pytest, cfn-lint, checkov (accepted skips
-with reasons in `.checkov.yaml`) and gitleaks over the whole history. On `main` it then deploys with
-`sam deploy` and syncs the page.
+`.github/workflows/deploy.yml` se ejecuta en cada push y pull request: pytest, cfn-lint, checkov (las excepciones
+aceptadas y sus motivos están en `.checkov.yaml`) y gitleaks sobre todo el historial. En `main`, además, despliega
+con `sam deploy` y sincroniza la página.
 
-No AWS keys live in GitHub. `infra/github-oidc.yaml` creates a GitHub OIDC provider and two roles:
-- `GitHubDeployRole`, assumable only by this repo's `main` branch, which can only run CloudFormation
-  change sets on the `es-estafa` stack, upload artifacts, sync the web bucket and invalidate CloudFront;
-- `CfnExecRole`, which CloudFormation uses to make the changes (PowerUser, plus IAM only for `es-estafa-*` roles).
+En GitHub no hay claves de AWS. `infra/github-oidc.yaml` crea un proveedor OIDC de GitHub y dos roles:
+- `GitHubDeployRole`, que solo puede asumir la rama `main` de este repositorio y que solo puede ejecutar change sets
+  de CloudFormation en el stack `es-estafa`, subir artefactos, sincronizar el bucket web e invalidar CloudFront;
+- `CfnExecRole`, que CloudFormation usa para aplicar los cambios (PowerUser, más IAM solo para roles `es-estafa-*`).
 
-One-time setup: deploy `infra/github-oidc.yaml` with `SamBucket=<aws-sam-cli-managed-default SourceBucket>`,
-then store its two outputs as repo secrets `AWS_DEPLOY_ROLE_ARN` and `CFN_EXEC_ROLE_ARN` (they hold the account ID,
-so they stay out of the code).
+Configuración inicial: despliega `infra/github-oidc.yaml` con `SamBucket=<SourceBucket de aws-sam-cli-managed-default>`
+y guarda sus dos salidas como secretos del repositorio `AWS_DEPLOY_ROLE_ARN` y `CFN_EXEC_ROLE_ARN` (contienen el ID
+de la cuenta, por eso quedan fuera del código).
 
-## Tests
+## Pruebas
 
-Offline, Bedrock and DynamoDB stubbed:
+Sin conexión, con Bedrock y DynamoDB simulados:
 
 ```sh
 uv run --python 3.13 --with pytest --with boto3 --with 'aws-lambda-powertools[tracer]' pytest -q
 ```
 
-## Voice notes (Polly)
+## Notas de voz (Polly)
 
-Each answer includes a short voice note: the risk headline, the scam type and the safe next step.
-The user's message is never spoken. Because the audio depends only on (risk, type), there are about
-30 MP3s. Each is synthesized once with Polly (voice Lupe, standard engine: us-east-2 has no Spanish
-neural voices), stored in a private S3 bucket that deletes files after 30 days, and served through
-15-minute signed links. If the voice note fails, the written answer is still returned.
+Cada respuesta incluye una nota de voz breve: el titular del riesgo, el tipo de estafa y el paso seguro.
+El mensaje de la persona nunca se lee en voz alta. Como el audio depende solo del par (riesgo, tipo), hay unos
+30 MP3 en total. Cada uno se genera una sola vez con Polly (voz Lupe, motor estándar: us-east-2 no tiene voces
+neurales en español), se guarda en un bucket S3 privado que borra los archivos a los 30 días y se entrega con
+enlaces firmados de 15 minutos. Si la nota de voz falla, la respuesta escrita llega igual.
 
 ## Alertas de la semana
 
-`GET /alertas` returns how many checks fell into each scam type, summed over this ISO week and the
-previous one (judging starts on a Monday, a new week). Only counts are kept: DynamoDB items
-`semana#YYYY-Www` with one number per type. Harmless results ("ninguno") are left out. CloudFront
-caches the answer for 5 minutes, so page loads don't each hit Lambda.
+`GET /alertas` devuelve cuántas revisiones cayeron en cada tipo de estafa, sumando la semana ISO actual y la
+anterior (la evaluación del jurado empieza un lunes, con una semana nueva). Solo se guardan conteos: elementos de
+DynamoDB `semana#YYYY-Www` con un número por tipo. Los resultados inofensivos ("ninguno") no se cuentan. CloudFront
+guarda la respuesta en caché 5 minutos, así que no cada carga de la página llega a Lambda.
 
-## Alarms and runbook
+## Alarmas y procedimiento de respuesta
 
-All six alarms email the `es-estafa-alerts` topic (from the cost-guard stack) when they fire and when
-they recover. Dashboard: CloudWatch > Dashboards > `es-estafa` (the `DashboardUrl` stack output).
-Logs never contain message text, so start from the alarm, then the dashboard, then the log group.
+Las seis alarmas envían un correo al tema `es-estafa-alerts` (del stack de costos) cuando se activan y cuando se
+recuperan. Dashboard: CloudWatch > Dashboards > `es-estafa` (salida `DashboardUrl` del stack).
+Los logs nunca contienen el texto de los mensajes, así que se empieza por la alarma, luego el dashboard y luego el grupo de logs.
 
-| Alarm | Fires when | First checks | Fix |
+| Alarma | Se activa cuando | Primeras revisiones | Solución |
 |---|---|---|---|
-| `es-estafa-api-5xx` | over 5% of API requests return 5xx for 5 minutes | `/aws/lambda/es-estafa-analyzer` errors; recent deploy? | roll back with `git revert` + `sam deploy`; Bedrock outage: the page still fails closed ("desconocido") |
-| `es-estafa-web-p95-latency` | p95 of text or screenshot verdicts above 10 s in 3 of 5 minutes | dashboard "Web: tiempo de respuesta"; Bedrock throttles widget | large screenshots: lower `MAX_SIDE` in `web/index.html`; model slow: put `us.amazon.nova-lite-v1:0` first in `MODEL_IDS` |
-| `es-estafa-bedrock-throttles` | Bedrock throttled calls 3 minutes in a row | dashboard Bedrock widget; Service Quotas for Nova Lite | lower API throttling (`ThrottlingRateLimit`) or Telegram `MaximumConcurrency`; request a quota increase |
-| `es-estafa-telegram-queue-age` | oldest Telegram update waiting over 60 s | worker log group; worker errors/throttles | worker failing: fix and redeploy; backlog: raise `MaximumConcurrency` (account limit is 10) |
-| `es-estafa-telegram-dlq` | any message in `es-estafa-telegram-dlq.fifo` | worker log group around the failure time (3 tries per update) | fix the cause; the user already waited too long, so purge the DLQ instead of replaying |
-| `es-estafa-lambda-errors` | any Lambda error in a 5-minute window (analyzer, webhook, worker) | the function's log group, `level: ERROR` | fix and redeploy; invalid input should return 400, never raise |
+| `es-estafa-api-5xx` | más del 5 % de las solicitudes a la API devuelven 5xx durante 5 minutos | errores en `/aws/lambda/es-estafa-analyzer`; ¿hubo un despliegue reciente? | revertir con `git revert` + `sam deploy`; si Bedrock está caído, la página igual falla cerrado ("desconocido") |
+| `es-estafa-web-p95-latency` | el p95 de los veredictos de texto o captura supera 10 s en 3 de 5 minutos | dashboard "Web: tiempo de respuesta"; widget de limitaciones de Bedrock | capturas grandes: bajar `MAX_SIDE` en `web/index.html`; modelo lento: poner `us.amazon.nova-lite-v1:0` primero en `MODEL_IDS` |
+| `es-estafa-bedrock-throttles` | Bedrock limita llamadas 3 minutos seguidos | widget de Bedrock en el dashboard; Service Quotas de Nova Lite | bajar el límite de la API (`ThrottlingRateLimit`) o el `MaximumConcurrency` de Telegram; pedir un aumento de cuota |
+| `es-estafa-telegram-queue-age` | la actualización de Telegram más antigua espera más de 60 s | grupo de logs del worker; errores o limitaciones del worker | si el worker falla: corregir y redesplegar; si hay acumulación: subir `MaximumConcurrency` (el límite de la cuenta es 10) |
+| `es-estafa-telegram-dlq` | cualquier mensaje en `es-estafa-telegram-dlq.fifo` | grupo de logs del worker alrededor de la hora del fallo (3 intentos por actualización) | corregir la causa; la persona ya esperó demasiado, así que se vacía la DLQ en lugar de reprocesarla |
+| `es-estafa-lambda-errors` | cualquier error de Lambda en una ventana de 5 minutos (analyzer, webhook, worker) | el grupo de logs de la función, `level: ERROR` | corregir y redesplegar; una entrada inválida debe devolver 400, nunca lanzar una excepción |
 
-Each alarm was triggered once on 2026-12-12 to prove the email path: the DLQ alarm with a test message
-in the DLQ, the Lambda alarm with a deliberate bad invocation of the webhook, and the other four with
-`aws cloudwatch set-alarm-state` (faking a real Bedrock throttle or a slow model would mean breaking the
-live service).
+Cada alarma se activó una vez el 2026-12-12 para comprobar el envío de correos: la de la DLQ con un mensaje de prueba
+en la DLQ, la de Lambda con una invocación inválida a propósito del webhook, y las otras cuatro con
+`aws cloudwatch set-alarm-state` (simular una limitación real de Bedrock o un modelo lento habría significado dañar el
+servicio en vivo).
