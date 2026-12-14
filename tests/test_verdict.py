@@ -42,3 +42,12 @@ def test_fallback_is_unknown_risk():
 
 def test_every_type_has_text_and_next_step():
     assert set(verdict.TYPES) == set(verdict.NEXT_STEP)
+
+
+def test_guardrail_tags_become_labels_and_links_are_optional():
+    raw = json.dumps({**GOOD, "senales": [{"cita": "tarjeta {CREDIT_DEBIT_CARD_NUMBER} y {X_Y}", "explicacion": "Pide datos."}],
+                      "enlaces": ["bcu.example/x", 7, ""]})
+    v = verdict.parse(raw)
+    assert v["senales"][0]["cita"] == "tarjeta [TARJETA] y [DATO OCULTO]"
+    assert v["enlaces"] == ["bcu.example/x"]
+    assert verdict.parse(json.dumps(GOOD))["enlaces"] == []

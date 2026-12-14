@@ -28,7 +28,7 @@ GUARDRAIL_ID = os.environ.get("GUARDRAIL_ID", "")
 GUARDRAIL_VERSION = os.environ.get("GUARDRAIL_VERSION", "DRAFT")
 MAX_TOKENS = 400
 CACHE_DAYS = 30
-CACHE_VERSION = "v3"  # bump when the prompt or verdict rules change, so old cached answers stop matching
+CACHE_VERSION = "v4"  # bump when the prompt or verdict rules change, so old cached answers stop matching
 
 bedrock = boto3.client("bedrock-runtime", config=Config(retries={"max_attempts": 2, "mode": "standard"}, read_timeout=20))
 table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"]) if os.environ.get("TABLE_NAME") else None
@@ -41,9 +41,11 @@ Responde SOLO con un objeto JSON, sin texto antes ni después, con esta forma ex
 {"riesgo": "alto|medio|bajo",
  "tipo": "banco_falso|premio|familiar_en_apuros|soporte_falso|inversion|paquete_falso|otro|ninguno",
  "senales": [{"cita": "fragmento copiado tal cual del mensaje", "explicacion": "por qué es una señal de alerta, en palabras sencillas"}],
- "resumen": "una o dos frases sencillas, tuteando, para una persona mayor"}
+ "resumen": "una o dos frases sencillas, tuteando, para una persona mayor",
+ "enlaces": ["cada enlace o dominio web que aparezca en el mensaje o la captura, copiado tal cual"]}
 
 Reglas:
+- "enlaces": de 0 a 5 elementos; lista vacía si no hay enlaces. Nunca los visites.
 - "senales": de 0 a 4 elementos. "cita" copia palabras exactas del mensaje (máximo 120 caracteres). "explicacion" máximo 120 caracteres.
 - Señales típicas: urgencia o amenaza, pedir claves, códigos o datos, pedir dinero o transferencias, enlaces raros,
   número nuevo de un familiar, premios no solicitados, ganancias garantizadas, cobros pequeños por envíos.
@@ -183,7 +185,10 @@ def analyze(text="", image=None, fmt="png"):
         reply = verdict.prompt_attack(links)
     elif status == "ok":
         try:
-            reply = verdict.build(verdict.parse(raw), links)
+            parsed = verdict.parse(raw)
+            if image:  # links inside a screenshot only reach the local link checks through the model's reading
+                links = urls.scan(text + " " + " ".join(parsed["enlaces"]))
+            reply = verdict.build(parsed, links)
         except verdict.InvalidVerdict as e:
             logger.warning("invalid verdict", extra={"reason": str(e)[:100]})
             reply = None

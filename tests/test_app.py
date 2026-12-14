@@ -111,3 +111,12 @@ def test_personal_numbers_never_reach_the_model(env):
     assert "1500 USD" in masked and "4821" in masked  # amounts and short codes stay: they are scam signals
     sent = json.dumps(_content(msg, None, "png"), ensure_ascii=False)
     assert "4111" not in sent and "1712345678" not in sent
+
+
+def test_links_read_from_a_screenshot_are_checked_and_defanged(env, monkeypatch):
+    model = json.dumps({"riesgo": "alto", "tipo": "paquete_falso", "senales": [], "resumen": "Es una estafa.",
+                        "enlaces": ["https://envios-ficticio.example/pago", "bit.ly/abc"]})
+    monkeypatch.setattr(analysis, "bedrock", FakeBedrock(model))
+    r = analysis.analyze(image=b"\x89PNG fake", fmt="png")
+    assert [l["url"] for l in r["enlaces"]] == ["hxxps://envios-ficticio[.]example/pago", "bit[.]ly/abc"]
+    assert r["enlaces"][1]["alertas"]

@@ -41,6 +41,11 @@ MAX_SIGNALS = 4
 MAX_CHARS = 200
 
 
+# Guardrail output masking leaves tags like {CREDIT_DEBIT_CARD_NUMBER}; show readable labels instead.
+GUARD_TAG = re.compile(r"\{([A-Za-z][A-Za-z_-]*)\}")
+GUARD_LABELS = {"CREDIT_DEBIT_CARD_NUMBER": "[TARJETA]", "PHONE": "[TELÉFONO]", "cedula-ec": "[CÉDULA]"}
+
+
 class InvalidVerdict(ValueError):
     pass
 
@@ -48,7 +53,7 @@ class InvalidVerdict(ValueError):
 def _clip(value):
     if not isinstance(value, str) or not value.strip():
         raise InvalidVerdict("expected a non-empty string")
-    return value.strip()[:MAX_CHARS]
+    return GUARD_TAG.sub(lambda m: GUARD_LABELS.get(m.group(1), "[DATO OCULTO]"), value.strip())[:MAX_CHARS]
 
 
 def parse(raw):
@@ -70,7 +75,10 @@ def parse(raw):
         if not isinstance(s, dict):
             raise InvalidVerdict("each signal must be an object")
         clean.append({"cita": _clip(s.get("cita")), "explicacion": _clip(s.get("explicacion"))})
-    return {"riesgo": data["riesgo"], "tipo": data["tipo"], "senales": clean, "resumen": _clip(data.get("resumen"))}
+    seen = data.get("enlaces")
+    links = [u.strip()[:MAX_CHARS] for u in seen if isinstance(u, str) and u.strip()][:5] if isinstance(seen, list) else []
+    return {"riesgo": data["riesgo"], "tipo": data["tipo"], "senales": clean, "resumen": _clip(data.get("resumen")),
+            "enlaces": links}
 
 
 def build(verdict, links, cached=False):
