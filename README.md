@@ -4,6 +4,7 @@ A web page and a Telegram bot where an older adult pastes text, uploads a screen
 
 Entry for the Código Facilito AWS Hackathon, Impacto social challenge. Built with AWS SAM in us-east-2.
 
+
 ## Architecture
 
 ```mermaid
