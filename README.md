@@ -7,6 +7,37 @@ Proyecto para el Hackathon de AWS de Código Facilito, reto de Impacto social. C
 - **Demo en vivo:** <https://d2pxrnc5jn4o4a.cloudfront.net>
 - **Bot de Telegram:** [@scambootbot](https://t.me/scambootbot)
 
+## El problema
+
+Las estafas por SMS, WhatsApp y llamadas buscan sobre todo a personas mayores: un supuesto banco que pide "verificar datos", un paquete retenido, un premio o un nieto en apuros que necesita dinero hoy. El engaño funciona porque presiona para actuar rápido, y en ese momento casi nunca hay alguien de confianza a quien preguntar. ¿Es estafa? da esa segunda opinión en segundos, en palabras sencillas y sin que la persona tenga que crear una cuenta ni instalar nada.
+
+## Casos de uso
+
+| Situación | Qué hace la persona | Qué recibe |
+|---|---|---|
+| Llega un SMS del "banco" pidiendo verificar la cuenta | Copia el texto y lo pega en la página | Riesgo alto, "banco falso", la frase que lo delata y el paso seguro: llamar al número que está detrás de la tarjeta |
+| Le reenvían una captura de WhatsApp de un paquete retenido | Sube la captura | El modelo lee la imagen; el enlace aparece desactivado para que no lo abra por error |
+| Un "nieto" escribe desde un número nuevo pidiendo un depósito | Reenvía el mensaje al bot de Telegram | Respuesta escrita y nota de voz: llamar al número de siempre antes de depositar |
+| Le cuesta leer letra pequeña | Usa cualquiera de las dos vías | El resultado también llega en audio |
+| Un familiar quiere saber qué estafas circulan | Abre la página | El panel "Alertas de la semana" muestra los tipos de estafa más revisados |
+
+## Ventaja frente a las alternativas
+
+| Alternativa actual | Limitación | ¿Es estafa? |
+|---|---|---|
+| Preguntar a un familiar | Depende de que alguien conteste a tiempo | Responde en segundos, a cualquier hora |
+| Asistentes de IA generales | Piden cuenta, dan respuestas largas y no están pensados para personas mayores | Sin cuenta; respuesta corta con un solo paso seguro, en texto y voz |
+| Verificadores de enlaces | Solo revisan enlaces; no detectan engaños sin enlace, como el del familiar en apuros | Analiza el mensaje completo, con o sin enlace, y nunca abre los enlaces |
+| Línea de atención del banco | Cubre solo ese banco y tiene horario | Cubre cualquier tipo de mensaje |
+
+Ventajas técnicas:
+
+- **Menor consumo de recursos:** todo es serverless y no consume nada sin tráfico; cada revisión cuesta alrededor de medio centavo de dólar (ver [Costos](#costos)).
+- **Rendimiento:** un mensaje repetido se responde desde la caché de DynamoDB en menos de medio segundo, sin volver a llamar al modelo.
+- **Escalabilidad:** API Gateway, Lambda, SQS y DynamoDB escalan solos; la cola protege al bot de Telegram en los picos.
+- **Mantenimiento:** toda la infraestructura está definida como código (AWS SAM) y cada cambio pasa por pruebas y controles de seguridad antes de desplegarse automáticamente.
+- **Privacidad:** nunca se guarda el texto del mensaje, solo una huella (hash) y el tipo de estafa.
+
 ## Arquitectura
 
 ```mermaid
